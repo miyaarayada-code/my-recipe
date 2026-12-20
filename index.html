@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#263d32">
+<title>My Recipe</title>
+<style>
+body {
+  font-family: sans-serif;
+  background: #f5f5f0;
+  margin: 0;
+  padding: 16px;
+  color: #333;
+}
+header {
+  background: #263d32;
+  color: white;
+  padding: 20px;
+  border-radius: 12px;
+}
+input, select, textarea, button {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 12px;
+  margin: 6px 0;
+  border-radius: 8px;
+  border: 1px solid #ccc;
+  font-size: 16px;
+}
+button {
+  background: #263d32;
+  color: white;
+  border: 0;
+  cursor: pointer;
+}
+.recipe {
+  background: white;
+  padding: 12px;
+  margin: 12px 0;
+  border-radius: 12px;
+}
+.recipe img {
+  width: 100%;
+  max-height: 220px;
+  object-fit: cover;
+  border-radius: 8px;
+}
+.recipe a { color: #246b53; }
+.actions {
+  display: flex;
+  gap: 8px;
+}
+.actions button { flex: 1; }
+small { color: #777; }
+</style>
+</head>
+<body>
+<header>
+  <h1>My Recipe</h1>
+  <p>自分だけの料理アイデア帳</p>
+</header>
+<h2>料理を登録する</h2>
+<form id="recipeForm">
+  <input id="name" placeholder="料理名" required>
+  <select id="category">
+    <option>魚料理</option>
+    <option>肉料理</option>
+    <option>野菜料理</option>
+    <option>おつまみ</option>
+    <option>煮物</option>
+    <option>その他</option>
+  </select>
+  <input id="url" type="url"
+    placeholder="Instagram・WebのURL">
+  <textarea id="memo" placeholder="材料・作り方・メモ"></textarea>
+  <label>料理の写真</label>
+  <input id="photo" type="file" accept="image/*">
+  <button type="submit">料理を保存する</button>
+</form>
+<hr>
+<h2>保存した料理</h2>
+<input id="search" placeholder="料理名・材料で検索">
+<select id="filter">
+  <option value="">すべてのフォルダ</option>
+  <option>魚料理</option>
+  <option>肉料理</option>
+  <option>野菜料理</option>
+  <option>おつまみ</option>
+  <option>煮物</option>
+  <option>その他</option>
+</select>
+<div id="list"></div>
+<script>
+const DB_NAME = "MyRecipeDB";
+let db;
+let editingId = null;
+const openRequest = indexedDB.open(DB_NAME, 1);
+openRequest.onupgradeneeded = event => {
+  const database = event.target.result;
+  database.createObjectStore("recipes", {
+    keyPath: "id",
+    autoIncrement: true
+  });
+};
+openRequest.onsuccess = event => {
+  db = event.target.result;
+  render();
+};
+openRequest.onerror = () => alert("保存機能を起動できませんでした");
+function allRecipes() {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("recipes", "readonly");
+    const request = tx.objectStore("recipes").getAll();
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+function saveRecipe(recipe) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("recipes", "readwrite");
+    const store = tx.objectStore("recipes");
+    const request = editingId
+      ? store.put({...recipe, id: editingId})
+      : store.add(recipe);
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+  });
+}
+function deleteRecipe(id) {
+  const tx = db.transaction("recipes", "readwrite");
+  tx.objectStore("recipes").delete(id);
+  tx.oncomplete = render;
+}
+document.getElementById("recipeForm").onsubmit = async event => {
+  event.preventDefault();
+  const old = editingId
+    ? (await allRecipes()).find(r => r.id === editingId)
+    : null;
+  const file = document.getElementById("photo").files[0];
+  const recipe = {
+    name: document.getElementById("name").value,
+    category: document.getElementById("category").value,
+    url: document.getElementById("url").value,
+    memo: document.getElementById("memo").value,
+    photo: file || old?.photo || null,
+    created: old?.created || new Date().toISOString()
+  };
+  try {
+    await saveRecipe(recipe);
+    editingId = null;
+    event.target.reset();
+    await render();
+    alert("料理を保存しました");
+  } catch {
+    alert("保存できませんでした");
+  }
+};
+async function editRecipe(id) {
+  const r = (await allRecipes()).find(x => x.id === id);
+  if (!r) return;
+  editingId = id;
+  document.getElementById("name").value = r.name;
+  document.getElementById("category").value = r.category;
+  document.getElementById("url").value = r.url;
+  document.getElementById("memo").value = r.memo;
+  document.getElementById("photo").value = "";
+  window.scrollTo({top: 0, behavior: "smooth"});
+}
+async function render() {
+  const recipes = await allRecipes();
+  const word = document.getElementById("search").value.toLowerCase();
+  const category = document.getElementById("filter").value;
+  const list = document.getElementById("list");
+  list.replaceChildren();
+  recipes
+    .filter(r =>
+      (!category || r.category === category) &&
+      (r.name + " " + r.memo).toLowerCase().includes(word)
+    )
+    .sort((a,b) => b.id - a.id)
+    .forEach(r => {
+      const card = document.createElement("div");
+      card.className = "recipe";
+      const title = document.createElement("h3");
+      title.textContent = r.name;
+      card.append(title);
+      const label = document.createElement("small");
+      label.textContent = r.category;
+      card.append(label);
+      if (r.photo) {
+        const img = document.createElement("img");
+        img.src = URL.createObjectURL(r.photo);
+        card.append(img);
+      }
+      const memo = document.createElement("p");
+      memo.textContent = r.memo;
+      card.append(memo);
+      if (r.url) {
+        const link = document.createElement("a");
+        link.href = r.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = "元の投稿・Webページを開く";
+        card.append(link);
+      }
+      const actions = document.createElement("div");
+      actions.className = "actions";
+      const edit = document.createElement("button");
+      edit.textContent = "編集";
+      edit.onclick = () => editRecipe(r.id);
+      const remove = document.createElement("button");
+      remove.textContent = "削除";
+      remove.onclick = () => {
+        if (confirm("この料理を削除しますか？"))
+          deleteRecipe(r.id);
+      };
+      actions.append(edit, remove);
+      card.append(actions);
+      list.append(card);
+    });
+}
+document.getElementById("search").oninput = render;
+document.getElementById("filter").onchange = render;
+</script>
+</body>
+</html>
